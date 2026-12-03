@@ -169,7 +169,7 @@
 /* =====================================================================
    BÚSSOLA — Copiloto Corporativo da Brisa Climatização
    ===================================================================== */
-const VERSAO = "1.0.0";
+const VERSAO = "1.0.1";
 
 // >>> ENDEREÇO DO WORKER (único ajuste necessário) <<<
 const WORKER_URL = "https://bussula.eneaspr.workers.dev";
@@ -293,18 +293,26 @@ async function enviar(texto){
 
   try{
     if (!WORKER_URL.startsWith("http")) throw new Error("O endereço do Worker ainda não foi configurado.");
+    const controle = new AbortController();
+    const prazo = setTimeout(() => controle.abort(), 60000); // 60 s no máximo
     const r = await fetch(WORKER_URL, {
+      signal: controle.signal,
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ pergunta: texto, historico }),
     });
-    const dados = await r.json().catch(() => ({}));
+    clearTimeout(prazo);
+    const bruto = await r.text();
+    let dados = {};
+    try{ dados = JSON.parse(bruto); }catch(e){ throw new Error("O Worker respondeu algo inesperado: " + bruto.slice(0, 120)); }
     if (!r.ok || dados.erro) throw new Error(dados.erro || ("Erro " + r.status));
+    if (!dados.resposta || !String(dados.resposta).trim()) throw new Error("O Worker respondeu, mas sem texto.");
     preencherIA(bolha, dados.resposta, dados.fontes);
     historico.push({papel: "user", texto}, {papel: "assistant", texto: dados.resposta});
     historico = historico.slice(-10);
   }catch(e){
-    bolha.innerHTML = `<p class="erro">Não consegui responder agora. ${esc(e.message)}</p><p>Tente novamente em instantes.</p>`;
+    const msg = e.name === "AbortError" ? "O servidor demorou mais de 60 segundos." : e.message;
+    bolha.innerHTML = `<p class="erro">Não consegui responder agora. ${esc(msg)}</p><p>Tente novamente em instantes.</p>`;
   }finally{
     ocupado = false; btnEnviar.disabled = !campo.value.trim(); campo.focus();
   }
